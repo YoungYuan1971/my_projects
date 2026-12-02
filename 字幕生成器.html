@@ -567,28 +567,103 @@ window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 
 /* ═══════════════ 音频解码 → 16kHz 单声道 ═══════════════ */
-async function decodeAudio(file){
-  const buf = await file.arrayBuffer();
+const RATE = 16000;
+
+/* 原生解码：mp4 / mp3 / m4a / wav / flac / ogg / webm 都能直接吃掉 */
+async function decodeNative(buf){
   const Ctx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new Ctx();
-  let audio;
+  let ctx, audio;
+  try{ ctx = new Ctx({ sampleRate: RATE }); }catch(_){ ctx = new Ctx(); }
   try{
     audio = await new Promise((res, rej) => {
-      const p = ctx.decodeAudioData(buf, res, rej);
+      const p = ctx.decodeAudioData(buf, res, rej);   // 传入的 ArrayBuffer 会被分离，只能读一次
       if (p && typeof p.then === 'function') p.then(res, rej);
     });
   } finally {
     ctx.close?.();
   }
-  const rate = 16000;
-  const len = Math.max(1, Math.ceil(audio.duration * rate));
-  const off = new OfflineAudioContext(1, len, rate);
+  if (audio.sampleRate === RATE && audio.numberOfChannels === 1)
+    return audio.getChannelData(0);
+  const len = Math.max(1, Math.round(audio.duration * RATE));
+  const off = new OfflineAudioContext(1, len, RATE);
   const src = off.createBufferSource();
   src.buffer = audio;
   src.connect(off.destination);
   src.start(0);
-  const rendered = await off.startRendering();
-  return rendered.getChannelData(0);
+  return (await off.startRendering()).getChannelData(0);
+}
+
+/* 兜底：mkv / avi / ts / flv / wmv 这类浏览器不认识的容器，交给 ffmpeg.wasm 解码 */
+const FFMPEG_SRC = [
+  { pkg:'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/esm',
+    util:'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js',
+    core:'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm' },
+  { pkg:'https://unpkg.com/@ffmpeg/ffmpeg@0.12.15/dist/esm',
+    util:'https://unpkg.com/@ffmpeg/util@0.12.1/dist/esm/index.js',
+    core:'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm' },
+];
+
+async function loadFfmpeg(){
+  let last;
+  for (const s of FFMPEG_SRC){
+    try{
+      const { FFmpeg } = await import(s.pkg + '/index.js');
+      const { toBlobURL } = await import(s.util);
+      const ff = new FFmpeg();
+      // file:// 下不能直接 new Worker(跨域 URL)，用 blob 包一层再 import 真正的 worker
+      const workerURL = URL.createObjectURL(
+        new Blob([`import '${s.pkg}/worker.js';`], { type:'text/javascript' }));
+      await ff.load({
+        classWorkerURL: workerURL,
+        coreURL: await toBlobURL(s.core + '/ffmpeg-core.js', 'text/javascript'),
+        wasmURL: await toBlobURL(s.core + '/ffmpeg-core.wasm', 'application/wasm'),
+      });
+      return ff;
+    }catch(e){
+      last = e;
+      console.warn('ffmpeg 组件加载失败：', s.pkg, e);
+    }
+  }
+  throw last || new Error('无法加载 ffmpeg 转码组件');
+}
+
+async function decodeFfmpeg(buf, file){
+  if (buf.byteLength > 1.2e9)
+    throw new Error('文件超过 1.2 GB，浏览器内存不足以转码，请先用 ffmpeg / 快捷指令截取或转成 mp3。');
+  setStatus('浏览器解码不了，正在加载转码组件（首次约 32 MB）…');
+  const ff = await loadFfmpeg();
+  try{
+    ff.on('progress', ({ progress }) => {
+      if (typeof progress === 'number' && isFinite(progress))
+        setBar(1 + Math.min(1, progress) * (MODEL_LO - 1));
+    });
+    const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+    const name = 'in.' + ext;
+    await ff.writeFile(name, new Uint8Array(buf));
+    setStatus('正在用 ffmpeg 转码音频…');
+    await ff.exec(['-i', name, '-vn', '-ac', '1', '-ar', String(RATE),
+                   '-f', 'f32le', '-loglevel', 'error', 'out.pcm']);
+    const data = await ff.readFile('out.pcm');
+    if (!data || !data.byteLength) throw new Error('转码后没有找到音轨');
+    const copy = data.slice();                       // 拷出来，避免引用 wasm 堆
+    return new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength >> 2);
+  } finally {
+    try{ ff.terminate(); }catch(_){}
+  }
+}
+
+async function decodeAudio(file){
+  if (file.size > 1.5e9)
+    throw new Error('文件超过 1.5 GB，浏览器内存不够，请先用 ffmpeg / 快捷指令截取或转成 mp3。');
+  let buf = await file.arrayBuffer();
+  try{
+    return await decodeNative(buf);
+  }catch(e){
+    if (state.aborted) throw e;
+    console.warn('浏览器原生解码失败，改用 ffmpeg 兜底：', e);
+    buf = await file.arrayBuffer();                  // decodeAudioData 会分离原 buffer，重新读一遍
+    return await decodeFfmpeg(buf, file);
+  }
 }
 
 /* ═══════════════ 运行库 / 环境 ═══════════════ */
@@ -959,10 +1034,11 @@ copyBtn.addEventListener('click', async () => {
 /* ═══════════════ 主流程 ═══════════════ */
 function describeError(e){
   const msg = String(e?.message || e || '');
+  if (/GB|内存不够/.test(msg)) return msg;      // 体积提示本身就是可读的中文
   if (/fetch|network|Failed to fetch|Load failed|timed out/i.test(msg))
     return `无法连接模型下载源：${msg}\n\n请在「高级设置 → 模型下载源」中选择 hf-mirror 镜像后重试。`;
-  if (/decode|AudioContext|Unable to decode|not supported/i.test(msg))
-    return `浏览器无法解码这个音频文件。\n建议先用「快捷指令 / ffmpeg / QuickTime」把它转成 mp4 或 mp3 后再试。\n\n（原始错误：${msg}）`;
+  if (/decode|AudioContext|Unable to decode|not supported|ffmpeg|转码/i.test(msg))
+    return `这个文件浏览器和内置 ffmpeg 都没能读出来。\n可以先用「快捷指令 / ffmpeg / QuickTime」导出成 mp3 再试。\n\n（原始错误：${msg}）`;
   if (/webgpu|shader|backend|device/i.test(msg))
     return `GPU（WebGPU）执行失败：${msg}\n\n请在「高级设置 → 运算方式」里改成 WASM（兼容模式）后重试。`;
   if (/AbortError|已取消/.test(msg)) return '已取消本次生成。';
@@ -996,6 +1072,7 @@ async function start(){
 
     setStatus('正在解码音频…');
     if (!state.audio) state.audio = await decodeAudio(state.file);
+    if (state.aborted) throw new DOMException('已取消', 'AbortError');
     state.duration = state.audio.length / 16000;
     setBar(MODEL_LO);
     setPhase(1);
