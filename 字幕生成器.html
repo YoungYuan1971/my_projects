@@ -191,11 +191,18 @@
     background:color-mix(in srgb,var(--brand) 9%,transparent);
   }
   .fill{
-    height:100%;width:0;border-radius:999px;
-    background:#9dadfa;                                  /* 品牌色 mixed 35% 白，柔和不压眼 */
-    background:color-mix(in srgb,var(--brand) 58%,#fff);
+    height:100%;width:0;border-radius:999px;position:relative;overflow:hidden;
+    background:linear-gradient(90deg,var(--brand),var(--brand-2));  /* 主题色渐变：靛蓝 → 紫 */
     transition:width .38s cubic-bezier(.4,0,.2,1);
   }
+  /* 运行时掠过的高光（白色光带从左往右扫） */
+  .fill::after{
+    content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+    transform:translateX(-100%);
+  }
+  .bar.running .fill::after{animation:sweep 1.5s linear infinite}
+  @keyframes sweep{to{transform:translateX(100%)}}
   .ptip{
     position:absolute;bottom:calc(100% + 6px);
     left:clamp(24px,calc(var(--p) * 1%),calc(100% - 24px));
@@ -214,8 +221,10 @@
       background:color-mix(in srgb,var(--brand) 20%,transparent);
     }
     .fill{
-      background:#8fa2f9;
-      background:color-mix(in srgb,var(--brand) 62%,#fff);
+      background:linear-gradient(90deg,var(--brand),var(--brand-2));
+    }
+    .fill::after{
+      background:linear-gradient(90deg,transparent,rgba(255,255,255,.42),transparent);
     }
     .ptip{color:#c2cdfb;color:color-mix(in srgb,var(--brand) 40%,#fff)}
   }
