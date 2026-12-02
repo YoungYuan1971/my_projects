@@ -1,0 +1,1095 @@
+<!-- 若将此单个网页部署到 cloudflare 的 works 项目中：
+ 1.将文件名更改为 index.html，压缩此文件到 zip；
+ 2.cloudflare 创建 works 项目，“从文件上传” 此 zip
+ 3.自定义域，可通过 url 访问 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>字幕生成器 · Whisper 本地版</title>
+<style>
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  :root{
+    --bg:#f1f4fb;
+    --card:rgba(255,255,255,.88);
+    --card-solid:#fff;
+    --line:#e3e8f2;
+    --text:#0e1729;
+    --muted:#6b7891;
+    --brand:#4f6df5;
+    --brand-2:#8b5cf6;
+    --ok:#10b981;
+    --warn:#f59e0b;
+    --err:#ef4444;
+    --chip:rgba(110,125,160,.12);
+    --shadow:0 1px 2px rgba(16,24,40,.05), 0 22px 48px -28px rgba(16,24,40,.45);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0a0f1e;
+      --card:rgba(22,29,48,.82);
+      --card-solid:#161d30;
+      --line:#27314a;
+      --text:#e9eef9;
+      --muted:#94a2be;
+      --chip:rgba(148,162,190,.14);
+      --shadow:0 1px 2px rgba(0,0,0,.5), 0 22px 48px -28px rgba(0,0,0,.9);
+    }
+  }
+  html,body{height:100%}
+  body{
+    margin:0;
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;
+    background:
+      radial-gradient(900px 520px at 10% -12%, rgba(79,109,245,.20), transparent 62%),
+      radial-gradient(760px 520px at 92% -4%, rgba(139,92,246,.18), transparent 60%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+    transition:background .3s;
+  }
+  .wrap{max-width:800px;margin:0 auto;padding:44px 20px 72px}
+
+  /* ── header ── */
+  header{text-align:center;margin-bottom:26px}
+  .badge{
+    display:inline-flex;align-items:center;gap:6px;
+    font-size:12px;font-weight:600;color:var(--brand);
+    background:rgba(79,109,245,.10);
+    border:1px solid rgba(79,109,245,.18);
+    padding:5px 11px;border-radius:999px;margin-bottom:14px;
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(16,185,129,.18)}
+  h1{
+    margin:0 0 8px;font-size:27px;letter-spacing:-.4px;font-weight:800;
+    background:linear-gradient(120deg,var(--text) 30%,var(--brand) 75%,var(--brand-2));
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  }
+  header p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.6}
+
+  /* ── cards ── */
+  .card{
+    background:var(--card);
+    backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    border:1px solid var(--line);
+    border-radius:18px;
+    padding:20px;
+    margin-bottom:14px;
+    box-shadow:var(--shadow);
+  }
+
+  /* ── drop zone ── */
+  .drop{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    padding:38px 20px;border:2px dashed var(--line);border-radius:14px;
+    cursor:pointer;text-align:center;transition:.2s;
+    background:linear-gradient(180deg,rgba(79,109,245,.03),transparent);
+  }
+  .drop:hover{border-color:rgba(79,109,245,.55);background:rgba(79,109,245,.05)}
+  .drop.over{border-color:var(--brand);background:rgba(79,109,245,.10);transform:scale(.995)}
+  .drop svg{color:var(--brand);opacity:.9}
+  .drop-title{font-size:15px;font-weight:600}
+  .drop-sub{font-size:12.5px;color:var(--muted)}
+
+  .filebox{display:flex;align-items:center;gap:14px;padding:4px 2px}
+  .fileicon{
+    width:44px;height:44px;flex:0 0 auto;border-radius:12px;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff;
+    box-shadow:0 8px 20px -10px rgba(79,109,245,.9);
+  }
+  .filemain{min-width:0;flex:1}
+  .fname{font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fmeta{font-size:12.5px;color:var(--muted);margin-top:3px}
+
+  /* ── settings ── */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .field{display:flex;flex-direction:column;gap:7px;min-width:0}
+  .field label{font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.2px}
+  select{
+    appearance:none;-webkit-appearance:none;
+    width:100%;padding:11px 34px 11px 12px;
+    font-size:14px;font-family:inherit;color:var(--text);
+    background-color:var(--card-solid);
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5 6 6.5l5-5' fill='none' stroke='%236b7891' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+    background-repeat:no-repeat;background-position:right 12px center;
+    border:1px solid var(--line);border-radius:11px;cursor:pointer;transition:.18s;
+  }
+  select:hover{border-color:rgba(79,109,245,.45)}
+  select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(79,109,245,.16)}
+  .hint{font-size:11.5px;color:var(--muted);margin-top:2px;min-height:14px}
+
+  details.adv{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+  details.adv summary{
+    cursor:pointer;font-size:12.5px;font-weight:600;color:var(--muted);
+    list-style:none;user-select:none;display:flex;align-items:center;gap:6px;
+  }
+  details.adv summary::-webkit-details-marker{display:none}
+  details.adv summary::after{content:"›";transition:.2s;font-size:15px;line-height:1;margin-left:2px}
+  details.adv[open] summary::after{transform:rotate(90deg)}
+  .adv-body{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-top:10px}
+  .check input{accent-color:var(--brand);width:15px;height:15px}
+
+  /* ── button ── */
+  .btn{
+    border:0;font-family:inherit;font-size:14.5px;font-weight:600;cursor:pointer;
+    border-radius:12px;transition:.18s;
+  }
+  .btn-primary{
+    width:100%;padding:14px 18px;color:#fff;
+    background:linear-gradient(135deg,var(--brand),var(--brand-2));
+    box-shadow:0 14px 30px -14px rgba(79,109,245,.95);
+  }
+  .btn-primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 18px 34px -14px rgba(79,109,245,1)}
+  .btn-primary:active:not(:disabled){transform:translateY(0)}
+  .btn-primary:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
+  .btn-ghost{
+    padding:8px 13px;font-size:12.5px;font-weight:600;color:var(--text);
+    background:transparent;border:1px solid var(--line);border-radius:10px;
+  }
+  .btn-ghost:hover{border-color:rgba(79,109,245,.5);color:var(--brand);background:rgba(79,109,245,.05)}
+  .btn-ghost:disabled{opacity:.45;cursor:not-allowed}
+
+  /* ── progress ── */
+  .steps{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 14px}
+  .step{
+    display:inline-flex;align-items:center;gap:6px;
+    font-size:12px;font-weight:600;color:var(--muted);
+    background:var(--chip);padding:6px 11px;border-radius:999px;transition:.25s;
+  }
+  .step i{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.5}
+  .step.active{color:#fff;background:linear-gradient(135deg,var(--brand),var(--brand-2))}
+  .step.active i{opacity:1}
+  .step.done{color:var(--ok);background:rgba(16,185,129,.12)}
+  .step.done i{opacity:1}
+
+  /* 模型缓存状态标记 */
+  .cb{
+    display:inline-flex;align-items:center;gap:4px;
+    margin-left:6px;padding:2px 7px;border-radius:999px;
+    font-size:10.5px;font-weight:700;letter-spacing:.2px;
+    cursor:pointer;user-select:none;vertical-align:1px;
+    transition:.2s;
+  }
+  .cb::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+  .cb.wait{background:var(--chip);color:var(--muted)}
+  .cb.none{background:rgba(245,158,11,.14);color:#b45309}
+  .cb.have{background:rgba(16,185,129,.14);color:#059669}
+  .cb:hover{filter:brightness(.96)}
+  @media (prefers-color-scheme:dark){
+    .cb.none{color:#fbbf24}
+    .cb.have{color:#34d399}
+  }
+
+  /* 进度条：扁平胶囊，填充跟随主题色，百分比贴在填充末端上方 */
+  .bar{
+    height:14px;margin-top:26px;border-radius:999px;position:relative;
+    --p:0;
+    background:rgba(79,109,245,.09);
+    background:color-mix(in srgb,var(--brand) 9%,transparent);
+  }
+  .fill{
+    height:100%;width:0;border-radius:999px;
+    background:#9dadfa;                                  /* 品牌色 mixed 35% 白，柔和不压眼 */
+    background:color-mix(in srgb,var(--brand) 58%,#fff);
+    transition:width .38s cubic-bezier(.4,0,.2,1);
+  }
+  .ptip{
+    position:absolute;bottom:calc(100% + 6px);
+    left:clamp(24px,calc(var(--p) * 1%),calc(100% - 24px));
+    transform:translateX(-50%);
+    font-size:13px;font-weight:800;letter-spacing:-.2px;
+    font-variant-numeric:tabular-nums;
+    color:#5c74d8;
+    color:color-mix(in srgb,var(--brand) 88%,#000);
+    white-space:nowrap;pointer-events:none;
+    transition:left .38s cubic-bezier(.4,0,.2,1);
+  }
+
+  @media (prefers-color-scheme:dark){
+    .bar{
+      background:rgba(79,109,245,.18);
+      background:color-mix(in srgb,var(--brand) 20%,transparent);
+    }
+    .fill{
+      background:#8fa2f9;
+      background:color-mix(in srgb,var(--brand) 62%,#fff);
+    }
+    .ptip{color:#c2cdfb;color:color-mix(in srgb,var(--brand) 40%,#fff)}
+  }
+
+  .prow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:12px}
+  .status{font-size:12.5px;color:var(--muted);text-align:right;line-height:1.5;min-height:18px;margin-left:auto}
+  .elapsed{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-left:auto}
+
+  .live{
+    margin-top:12px;max-height:104px;overflow:auto;
+    font-size:12.5px;line-height:1.65;color:var(--muted);
+    background:var(--chip);border-radius:11px;padding:10px 12px;
+    white-space:pre-wrap;word-break:break-word;
+  }
+  .live::-webkit-scrollbar{width:6px}
+  .live::-webkit-scrollbar-thumb{background:rgba(127,140,170,.35);border-radius:9px}
+
+  .cancelrow{display:flex;justify-content:center;margin-top:14px}
+
+  /* ── error ── */
+  .err{
+    margin-top:14px;padding:12px 14px;border-radius:12px;
+    background:rgba(239,68,68,.09);border:1px solid rgba(239,68,68,.28);
+    color:var(--err);font-size:13px;line-height:1.6;white-space:pre-wrap;
+  }
+  .err.warn{background:rgba(24, 23, 19, 0.1);border-color:rgba(245,158,11,.3);color:#b45309}
+  @media (prefers-color-scheme:dark){.err.warn{color:#fbbf24}}
+
+  /* ── result ── */
+  .rhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .rhead h2{margin:0;font-size:15.5px;font-weight:700}
+  .rhead .sum{font-size:12px;color:var(--muted);margin-right:auto}
+  .segs{
+    max-height:430px;overflow:auto;margin-top:10px;
+    border-top:1px solid var(--line);
+  }
+  .segs::-webkit-scrollbar{width:8px}
+  .segs::-webkit-scrollbar-thumb{background:rgba(127,140,170,.3);border-radius:9px}
+  .seg{display:grid;grid-template-columns:30px 1fr;gap:12px;padding:11px 4px;border-bottom:1px solid var(--line)}
+  .seg:last-child{border-bottom:0}
+  .seg-idx{font-size:11px;color:var(--muted);text-align:right;padding-top:2px;font-variant-numeric:tabular-nums}
+  .seg-time{
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11px;color:var(--brand);letter-spacing:.3px;
+  }
+  .seg-text{font-size:14.5px;line-height:1.6;margin-top:3px;white-space:pre-wrap;word-break:break-word}
+
+  footer{text-align:center;font-size:11.5px;color:var(--muted);line-height:1.9;margin-top:22px}
+  footer code{background:var(--chip);padding:1px 6px;border-radius:5px;font-size:11px}
+  @media (max-width:560px){
+    .grid,.adv-body{grid-template-columns:1fr}
+    .wrap{padding:28px 14px 56px}
+    h1{font-size:23px}
+    .bar{height:12px;margin-top:24px}
+    .ptip{font-size:12px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <span class="badge"><span class="dot"></span>本地运行 · 文件不会上传</span>
+    <h1>字幕生成器</h1>
+    <p>选择音视频文件，自动生成与文件同名的 SRT 字幕（Whisper 浏览器版）</p>
+  </header>
+
+  <!-- 1. 选择文件 -->
+  <section class="card">
+    <div class="drop" id="drop">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5-5 5 5"/><path d="M12 5v13"/>
+      </svg>
+      <div class="drop-title">点击选择文件，或拖入音视频</div>
+      <div class="drop-sub">mp4 · mov · mkv · m4a · mp3 · wav · flac …</div>
+    </div>
+    <input type="file" id="fileInput" accept="audio/*,video/*" hidden />
+
+    <div class="filebox" id="fileInfo" hidden>
+      <div class="fileicon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
+        </svg>
+      </div>
+      <div class="filemain">
+        <div class="fname" id="fileName">—</div>
+        <div class="fmeta" id="fileMeta">—</div>
+      </div>
+      <button class="btn btn-ghost" id="pickAgain">更换</button>
+    </div>
+  </section>
+
+  <!-- 2. 参数 -->
+  <section class="card">
+    <div class="grid">
+      <div class="field">
+        <label for="lang">语言</label>
+        <select id="lang">
+          <option value="auto">自动检测</option>
+          <option value="zh">中文 Chinese</option>
+          <option value="en">英语 English</option>
+          <option value="ja" selected>日语 Japanese</option>
+          <option value="ko">韩语 Korean</option>
+          <option value="fr">法语 French</option>
+          <option value="de">德语 German</option>
+          <option value="es">西班牙语 Spanish</option>
+        </select>
+        <div class="hint" id="langHint"></div>
+      </div>
+      <div class="field">
+        <label for="model">模型<span class="cb wait" id="cacheBadge" title="点击重新检测">检测中</span></label>
+        <select id="model">
+          <option value="tiny">tiny · 极快</option>
+          <option value="base" selected>base · 快速（默认）</option>
+          <option value="small">small · 均衡</option>
+          <option value="medium">medium · 准确</option>
+          <option value="turbo">large-v3-turbo · 又快又准</option>
+        </select>
+        <div class="hint" id="modelHint"></div>
+      </div>
+    </div>
+
+    <details class="adv">
+      <summary>高级设置</summary>
+      <div class="adv-body">
+        <div class="field">
+          <label for="device">运算方式</label>
+          <select id="device">
+            <option value="auto" selected>自动（优先 GPU）</option>
+            <option value="webgpu">WebGPU（GPU 加速）</option>
+            <option value="wasm">WASM（兼容模式）</option>
+          </select>
+          <div class="hint">GPU 更快；若报错可改用 WASM</div>
+        </div>
+        <div class="field">
+          <label for="source">模型下载源</label>
+          <select id="source">
+            <option value="auto" selected>自动（官方，失败切镜像）</option>
+            <option value="hf">HuggingFace 官方</option>
+            <option value="mirror">hf-mirror 镜像（国内）</option>
+          </select>
+          <div class="hint">首次使用需下载模型，之后走缓存</div>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="liveToggle" checked />在识别时显示实时文字</label>
+    </details>
+  </section>
+
+  <!-- 3. 运行 -->
+  <section class="card">
+    <button class="btn btn-primary" id="startBtn" disabled>开始生成字幕</button>
+
+    <div id="progressArea" hidden>
+      <div class="steps">
+        <span class="step" data-step="0"><i></i>读取音频</span>
+        <span class="step" data-step="1"><i></i>加载模型</span>
+        <span class="step" data-step="2"><i></i>语音识别</span>
+      </div>
+      <div class="bar" id="bar"><div class="fill" id="fill"></div><span class="ptip" id="pct">0%</span></div>
+      <div class="prow">
+        <span class="status" id="status"></span>
+      </div>
+      <div class="live" id="live" hidden></div>
+      <div class="cancelrow"><button class="btn btn-ghost" id="cancelBtn" hidden>取消</button></div>
+      <div class="err" id="errBox" hidden></div>
+    </div>
+  </section>
+
+  <!-- 4. 结果 -->
+  <section class="card" id="resultCard" hidden>
+    <div class="rhead">
+      <h2>字幕预览</h2>
+      <span class="sum" id="summary"></span>
+      <button class="btn btn-ghost" id="dlSrt">下载 SRT</button>
+      <button class="btn btn-ghost" id="dlTxt">下载 TXT</button>
+      <button class="btn btn-ghost" id="copyBtn">复制</button>
+    </div>
+    <div class="segs" id="segs"></div>
+  </section>
+
+  <footer>
+    字幕文件名为 <code>原文件名.srt</code>，保存在浏览器的下载目录<br />
+    基于 Whisper + Transformers.js · 全部计算在本机完成
+  </footer>
+</div>
+
+<script type="module">
+/* ═══════════════ 配置 ═══════════════ */
+const LIBS = [
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js',
+  'https://unpkg.com/@huggingface/transformers@3.7.5/dist/transformers.min.js',
+  'https://esm.sh/@huggingface/transformers@3.7.5',
+];
+
+// mb：首次下载的近似体积，仅用于让下载进度条尽量线性
+// 小模型量化后误差明显（tiny/base 用 fp32），大模型用 q8/q4 以控制体积
+const MODELS = {
+  tiny:  { id:'onnx-community/whisper-tiny',  mb:{ wasm:155, webgpu:155 },
+           dtype:{ wasm:'fp32', webgpu:'fp32' } },
+  base:  { id:'onnx-community/whisper-base',  mb:{ wasm:295, webgpu:295 },
+           dtype:{ wasm:'fp32', webgpu:'fp32' } },
+  small: { id:'onnx-community/whisper-small', mb:{ wasm:253, webgpu:590 },
+           dtype:{ wasm:'q8', webgpu:{ encoder_model:'fp32', decoder_model_merged:'q4' } } },
+  medium:{ id:'Xenova/whisper-medium',        mb:{ wasm:780, webgpu:684 },
+           dtype:{ wasm:'q8', webgpu:{ encoder_model:'q4', decoder_model_merged:'q4' } } },
+  turbo: { id:'onnx-community/whisper-large-v3-turbo', mb:{ wasm:1089, webgpu:763 },
+           dtype:{ wasm:'q8', webgpu:{ encoder_model:'q4', decoder_model_merged:'q4' } } },
+};
+
+const CHUNK = 30, STRIDE = 5;          // 与 Whisper 内部窗口一致
+const MODEL_LO = 4, MODEL_HI = 35, ASR_LO = 35, ASR_HI = 99;
+
+/* ═══════════════ DOM ═══════════════ */
+const el = (id) => document.getElementById(id);
+const dropEl = el('drop'), fileInput = el('fileInput'), fileInfo = el('fileInfo');
+const fileNameEl = el('fileName'), fileMetaEl = el('fileMeta'), pickAgain = el('pickAgain');
+const langSel = el('lang'), modelSel = el('model'), deviceSel = el('device'), sourceSel = el('source');
+const langHint = el('langHint'), modelHint = el('modelHint'), liveToggle = el('liveToggle');
+const cacheBadge = el('cacheBadge');
+const startBtn = el('startBtn'), progressArea = el('progressArea'), barEl = el('bar'), fillEl = el('fill');
+const pctEl = el('pct'), statusEl = el('status'), liveEl = el('live'), cancelBtn = el('cancelBtn');
+const errBox = el('errBox'), resultCard = el('resultCard'), segsEl = el('segs'), summaryEl = el('summary');
+const dlSrtBtn = el('dlSrt'), dlTxtBtn = el('dlTxt'), copyBtn = el('copyBtn');
+const steps = [...document.querySelectorAll('.step')];
+
+/* ═══════════════ 状态 ═══════════════ */
+const state = {
+  file:null, audio:null, duration:0,
+  segments:[], srt:'', txt:'',
+  busy:false, aborted:false,
+  bar:0, lib:null, asr:null, totalChunks:1, doneChunks:0,
+  timer:null, phase:0, device:null, detected:null,
+};
+
+/* ═══════════════ 设置持久化 ═══════════════ */
+const SETTINGS = ['lang','model','device','source'];
+function saveSettings(){
+  try{
+    const o = {};
+    for (const k of SETTINGS) o[k] = el(k).value;
+    o.live = liveToggle.checked;
+    localStorage.setItem('subgen.settings', JSON.stringify(o));
+  }catch(_){}
+}
+function loadSettings(){
+  try{
+    const o = JSON.parse(localStorage.getItem('subgen.settings') || '{}');
+    for (const k of SETTINGS) if (o[k] && [...el(k).options].some(x => x.value === o[k])) el(k).value = o[k];
+    if (typeof o.live === 'boolean') liveToggle.checked = o.live;
+  }catch(_){}
+}
+
+/* ═══════════════ 小工具 ═══════════════ */
+const fmtSize = (b) => b >= 1<<30 ? (b/(1<<30)).toFixed(2)+' GB'
+                    : b >= 1<<20 ? (b/(1<<20)).toFixed(1)+' MB'
+                    : Math.max(1, Math.round(b/1024))+' KB';
+const fmtMB = (b) => (b/1048576) < 10 ? (b/1048576).toFixed(1)+' MB' : Math.round(b/1048576)+' MB';
+const fmtDur = (s) => {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return h ? `${h}:${String(m).padStart(2,'0')}:${String(x).padStart(2,'0')}`
+           : `${m}:${String(x).padStart(2,'0')}`;
+};
+const srtTime = (t) => {
+  const ms = Math.max(0, Math.round(t*1000));
+  const p2 = (n) => String(n).padStart(2,'0'), p3 = (n) => String(n).padStart(3,'0');
+  return `${p2(Math.floor(ms/3600000))}:${p2(Math.floor(ms%3600000/60000))}:${p2(Math.floor(ms%60000/1000))},${p3(ms%1000)}`;
+};
+const baseName = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0,i) : name; };
+
+function setStatus(t){ statusEl.textContent = t || ''; }
+function setBar(v){
+  const p = Math.max(state.bar, Math.min(100, v));
+  state.bar = p;
+  fillEl.style.width = p.toFixed(1) + '%';
+  barEl.style.setProperty('--p', p.toFixed(1));
+  pctEl.textContent = Math.round(p) + '%';
+}
+function setPhase(n){                       // 0..2 进行中，3 = 全部完成
+  state.phase = n;
+  steps.forEach((s, i) => {
+    s.classList.toggle('active', i === n);
+    s.classList.toggle('done', i < n || n === 3);
+  });
+}
+function showError(msg, kind){
+  errBox.hidden = false;
+  errBox.className = 'err' + (kind === 'warn' ? ' warn' : '');
+  errBox.textContent = msg;
+}
+function appendLive(t){
+  if (!t || !liveToggle.checked) return;
+  liveEl.hidden = false;
+  liveEl.textContent += t;
+  liveEl.scrollTop = liveEl.scrollHeight;
+}
+function startTimer(){
+  clearInterval(state.timer);
+  state.timer = setInterval(() => {
+    if (!state.busy) return;
+    // 识别阶段：每段内部用缓动让进度条保持“在动”，段结束时再被真实值覆盖
+    if (state.phase === 2){
+      const total = state.totalChunks || 1, done = state.doneChunks || 0;
+      if (done < total){
+        const target = ASR_LO + (ASR_HI - ASR_LO) * Math.min(1, (done + 0.85) / total);
+        if (state.bar < target) setBar(state.bar + (target - state.bar) * 0.06);
+      }
+    }
+    // 把已用时间并到状态文本后面
+    const t = (performance.now() - state.t0) / 1000;
+    if (t > 1) setStatus(statusEl.textContent.replace(/\s*·\s*已用.*$/, '') + ` · 已用 ${fmtDur(t)}`);
+  }, 1000);
+}
+function stopTimer(){ clearInterval(state.timer); state.timer = null; }
+
+/* ═══════════════ 选择文件 ═══════════════ */
+function acceptFile(f){
+  if (!f) return;
+  state.file = f;
+  state.audio = null;
+  state.duration = 0;
+  state.segments = []; state.srt = ''; state.txt = '';
+  dropEl.hidden = true;
+  fileInfo.hidden = false;
+  fileNameEl.textContent = f.name;
+  fileMetaEl.textContent = fmtSize(f.size) + ' · ' + (f.type || '未知格式');
+  startBtn.disabled = false;
+  resultCard.hidden = true;
+  progressArea.hidden = true;
+}
+
+dropEl.addEventListener('click', () => fileInput.click());
+pickAgain.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => { acceptFile(fileInput.files[0]); fileInput.value = ''; });
+
+['dragenter','dragover'].forEach(ev => dropEl.addEventListener(ev, e => {
+  e.preventDefault(); dropEl.classList.add('over');
+}));
+['dragleave','drop'].forEach(ev => dropEl.addEventListener(ev, e => {
+  e.preventDefault(); dropEl.classList.remove('over');
+}));
+dropEl.addEventListener('drop', e => {
+  const f = e.dataTransfer?.files?.[0];
+  if (f) acceptFile(f);
+});
+// 拖到页面其它地方时不要直接打开文件
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+/* ═══════════════ 音频解码 → 16kHz 单声道 ═══════════════ */
+async function decodeAudio(file){
+  const buf = await file.arrayBuffer();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  let audio;
+  try{
+    audio = await new Promise((res, rej) => {
+      const p = ctx.decodeAudioData(buf, res, rej);
+      if (p && typeof p.then === 'function') p.then(res, rej);
+    });
+  } finally {
+    ctx.close?.();
+  }
+  const rate = 16000;
+  const len = Math.max(1, Math.ceil(audio.duration * rate));
+  const off = new OfflineAudioContext(1, len, rate);
+  const src = off.createBufferSource();
+  src.buffer = audio;
+  src.connect(off.destination);
+  src.start(0);
+  const rendered = await off.startRendering();
+  return rendered.getChannelData(0);
+}
+
+/* ═══════════════ 运行库 / 环境 ═══════════════ */
+async function loadLib(){
+  let lastErr;
+  for (const url of LIBS){
+    try { return await import(url); }
+    catch(e){ lastErr = e; console.warn('加载失败', url, e); }
+  }
+  throw new Error('无法加载识别运行库（网络受限）。\n请检查网络后重试，或改用带代理的网络环境。\n' + (lastErr?.message || ''));
+}
+
+function configureEnv(lib, host){
+  const { env } = lib;
+  env.allowLocalModels = false;
+  env.useBrowserCache = true;
+  if (host) env.remoteHost = host.endsWith('/') ? host : host + '/';
+  if (self.crossOriginIsolated){
+    env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 4);
+  }
+}
+
+async function pickDevice(pref){
+  if (pref === 'wasm') return 'wasm';
+  let ok = false;
+  if (navigator.gpu?.requestAdapter){
+    try { ok = !!(await navigator.gpu.requestAdapter()); } catch(_){ ok = false; }
+  }
+  if (pref === 'webgpu' && !ok) showError('当前浏览器不支持 WebGPU，已自动改用 WASM 模式。', 'warn');
+  return ok ? 'webgpu' : 'wasm';
+}
+
+/* ═══════════════ 模型缓存检测 ═══════════════ */
+// 不同精度对应的文件名后缀（transformers.js 的命名规则）
+const DT_SUFFIX = { fp32:'', fp16:'_fp16', q8:'_quantized', q4:'_q4', int8:'_int8' };
+function expectedFiles(dtype){
+  const d = typeof dtype === 'string' ? { encoder_model:dtype, decoder_model_merged:dtype } : dtype;
+  const s = (x) => (x in DT_SUFFIX) ? DT_SUFFIX[x] : '_' + x;
+  return [
+    `onnx/encoder_model${s(d.encoder_model)}.onnx`,
+    `onnx/decoder_model_merged${s(d.decoder_model_merged)}.onnx`,
+  ];
+}
+
+// 列出浏览器缓存里的所有 URL（transformers.js 用 Cache Storage，键是文件的远程 URL）
+async function collectCacheUrls(){
+  const urls = [];
+  if (typeof caches === 'undefined') return urls;
+  let names = [];
+  try{ names = await caches.keys(); }catch(_){ return urls; }
+  for (const n of names){
+    try{
+      const c = await caches.open(n);
+      for (const req of await c.keys()) urls.push(req.url);
+    }catch(_){}
+  }
+  return urls;
+}
+
+// 该模型在当前精度下，已经缓存下来的主机（huggingface.co / hf-mirror.com）
+function cachedHostsOf(urls, cfg, device){
+  const files = expectedFiles(cfg.dtype[device]);
+  const hosts = new Set();
+  for (const u of urls){
+    if (!u.includes('/' + cfg.id + '/resolve/')) continue;
+    if (!files.some(f => u.endsWith('/' + f))) continue;
+    try{ hosts.add(new URL(u).host); }catch(_){}
+  }
+  return hosts;
+}
+
+const guessDevice = () => state.device
+  || (deviceSel.value === 'wasm' ? 'wasm'
+    : deviceSel.value === 'webgpu' ? 'webgpu'
+    : (navigator.gpu ? 'webgpu' : 'wasm'));
+
+let badgeToken = 0;
+let cacheState = null;             // 'have' | 'none' | null
+function setBadge(cls, text, title){
+  cacheBadge.className = 'cb ' + cls;
+  cacheBadge.textContent = text;
+  cacheBadge.title = title || '';
+}
+
+async function refreshCacheBadge(){
+  const token = ++badgeToken;
+  if (typeof caches === 'undefined'){ cacheBadge.hidden = true; return; }
+  cacheBadge.hidden = false;
+  setBadge('wait', '检测中');
+  const cfg = MODELS[modelSel.value];
+  const dev = guessDevice();
+  const size = cfg.mb[dev] >= 1024 ? (cfg.mb[dev] / 1024).toFixed(1) + ' GB' : cfg.mb[dev] + ' MB';
+  try{
+    const urls = await collectCacheUrls();
+    if (token !== badgeToken) return;              // 期间用户又换了模型，丢弃这次结果
+    const hosts = cachedHostsOf(urls, cfg, dev);
+    if (hosts.size){
+      setBadge('have', '已缓存', `缓存来源：${[...hosts].join(' / ')}　（点击重新检测）`);
+      cacheState = 'have';
+    }else{
+      setBadge('none', '未下载', `首次需下载约 ${size}　（点击重新检测）`);
+      cacheState = 'none';
+    }
+    refreshHints();
+  }catch(e){
+    if (token === badgeToken) cacheBadge.hidden = true;
+  }
+}
+
+/* ═══════════════ 模型加载（带镜像回退） ═══════════════ */
+const dlState = new Map();
+function onModelProgress(info){
+  if (!info || info.status === 'initiate' || !info.file) return;
+  const prev = dlState.get(info.file) || { loaded:0, total:0 };
+  dlState.set(info.file, {
+    loaded: Math.max(prev.loaded, info.loaded || 0),
+    total: info.total || prev.total || 0,
+  });
+  // 文件是按需陆续出现的，总大小事先未知 → 用模型体积估算值做分母，进度才不会先冲顶再回落
+  let loaded = 0;
+  for (const v of dlState.values()) loaded += v.loaded;
+  const est = (state.dlEstimate || 0) * 1048576;
+  if (loaded < 1024) return;
+  const frac = est ? Math.min(0.99, loaded / est) : 0;
+  setBar(MODEL_LO + (MODEL_HI - MODEL_LO) * frac);
+  setStatus(frac > 0
+    ? `下载模型 ${Math.round(frac*100)}% · ${fmtMB(loaded)} / 约 ${fmtMB(est)}`
+    : `下载模型 · ${fmtMB(loaded)}`);
+}
+
+async function loadModel(lib, cfg, device, sourcePref){
+  const official = 'https://huggingface.co/', mirror = 'https://hf-mirror.com/';
+  let hosts;
+  if (sourcePref === 'hf') hosts = [official];
+  else if (sourcePref === 'mirror') hosts = [mirror];
+  else{
+    // 自动：优先用「已经缓存过的源」，避免在镜像下过之后又去官方重新下载一遍
+    hosts = [official, mirror];
+    try{
+      const cached = cachedHostsOf(await collectCacheUrls(), cfg, device);
+      if (cached.has('hf-mirror.com')) hosts = [mirror, official];
+    }catch(_){}
+  }
+
+  state.dlEstimate = cfg.mb[device] || cfg.mb.wasm;
+  let lastErr;
+  for (let i = 0; i < hosts.length; i++){
+    const host = hosts[i];
+    configureEnv(lib, host);
+    dlState.clear();
+    try{
+      setStatus(`从 ${new URL(host).host} 加载模型…`);
+      return await lib.pipeline('automatic-speech-recognition', cfg.id, {
+        device,
+        dtype: cfg.dtype[device],
+        progress_callback: onModelProgress,
+      });
+    }catch(e){
+      lastErr = e;
+      console.warn(`模型源 ${host} 失败`, e);
+      if (i < hosts.length - 1) setStatus('当前源不可用，正在切换备用源…');
+    }
+  }
+  throw lastErr;
+}
+
+/* ═══════════════ 识别 ═══════════════ */
+const chunkCount = (dur) => dur <= CHUNK ? 1 : 1 + Math.ceil((dur - CHUNK) / (CHUNK - 2*STRIDE));
+
+const LANG_TEXT = {
+  zh:'中文', en:'英语', ja:'日语', ko:'韩语', fr:'法语', de:'德语', es:'西班牙语',
+  ru:'俄语', it:'意大利语', pt:'葡萄牙语', nl:'荷兰语', pl:'波兰语', tr:'土耳其语',
+  ar:'阿拉伯语', hi:'印地语', th:'泰语', vi:'越南语', id:'印尼语', uk:'乌克兰语',
+  sv:'瑞典语', da:'丹麦语', fi:'芬兰语', no:'挪威语', cs:'捷克语', el:'希腊语',
+  he:'希伯来语', hu:'匈牙利语', ro:'罗马尼亚语', yue:'粤语',
+};
+const langText = (code) => LANG_TEXT[code] || code;
+
+/* transformers.js 的 whisper 不指定 language 时会直接按英语处理（不会自己检测），
+   所以这里按 whisper 原本的做法手动检测：只喂 <|startoftranscript|>，取它生成的下一个
+   token——多语言 whisper 的第一个输出 token 必然是语种 token。 */
+async function detectLanguage(asr, audio){
+  const gcfg = asr.model.generation_config;
+  const l2i = gcfg?.lang_to_id;
+  const start = asr.model.config?.decoder_start_token_id;
+  if (!l2i || start == null) return null;
+
+  const slice = audio.subarray(0, Math.min(audio.length, CHUNK * 16000));  // 取前 30 秒
+  const { input_features } = await asr.processor(slice);
+  const res = await asr.model.generate({
+    inputs: input_features,
+    decoder_input_ids: [[start]],
+    max_new_tokens: 1,
+    do_sample: false,
+    return_dict_in_generate: true,
+  });
+
+  let ids;
+  try{
+    const l = await res.sequences.tolist();
+    ids = Array.isArray(l[0]) ? l[0] : l;
+  }catch(_){
+    ids = Array.from(res.sequences.data || []);
+  }
+  const id2tok = {};
+  for (const [tok, id] of Object.entries(l2i)) id2tok[id] = tok;
+  for (const id of ids.slice(1).map(Number)){
+    const tok = id2tok[id];
+    if (tok) return String(tok).replace(/[<|>]/g, '');
+  }
+  return null;
+}
+
+async function transcribe(lib, asr, audio, langKey){
+  // 自动检测语种时，模型会额外多跑一次极短的推理
+  const total = chunkCount(audio.length / 16000) + (langKey === 'auto' ? 1 : 0);
+  state.totalChunks = total;
+  state.doneChunks = 0;
+
+  if (langKey === 'auto'){
+    setStatus('正在识别语种…');
+    setBar(ASR_LO);
+    const det = await detectLanguage(asr, audio);
+    if (state.aborted) throw new DOMException('已取消', 'AbortError');
+    if (det){
+      langKey = det;
+      state.detected = det;
+      langHint.textContent = `自动识别为：${langText(det)}（${det}）`;
+    }else{
+      state.detected = null;
+      langHint.textContent = '自动识别语种失败，建议手动选择语言';
+    }
+    state.doneChunks = 1;
+    setBar(ASR_LO + (ASR_HI - ASR_LO) * (1 / total));
+  }else{
+    state.detected = null;
+  }
+
+  // 进度：每次 30s 窗口推理完成时推进
+  const orig = asr.model.generate.bind(asr.model);
+  asr.model.generate = async function(opts){
+    if (state.aborted) throw new DOMException('已取消', 'AbortError');
+    const out = await orig(opts);
+    if (state.aborted) throw new DOMException('已取消', 'AbortError');
+    state.doneChunks++;
+    setBar(ASR_LO + (ASR_HI - ASR_LO) * (state.doneChunks / total));
+    setStatus(`识别中 · 第 ${Math.min(state.doneChunks, total)} / ${total} 段`);
+    return out;
+  };
+
+  let streamer = null;
+  if (liveToggle.checked){
+    try{
+      streamer = new lib.WhisperTextStreamer(asr.tokenizer, {
+        skip_prompt: true,
+        callback_function: appendLive,
+      });
+    }catch(e){ console.warn('实时文字不可用', e); }
+  }
+
+  const opts = {
+    return_timestamps: true,
+    chunk_length_s: CHUNK,
+    stride_length_s: STRIDE,
+    task: 'transcribe',
+  };
+  if (langKey !== 'auto') opts.language = langKey;
+  if (streamer) opts.streamer = streamer;
+
+  try{
+    return await asr(audio, opts);
+  } finally {
+    asr.model.generate = orig;
+  }
+}
+
+/* ═══════════════ 结果整理 ═══════════════ */
+function toSegments(out, fallbackDur){
+  const raw = Array.isArray(out?.chunks) && out.chunks.length
+    ? out.chunks
+    : (out?.text ? [{ text: out.text, timestamp: [0, fallbackDur] }] : []);
+
+  const segs = [];
+  let cursor = 0;
+  for (const c of raw){
+    const text = (c.text || '').trim();
+    let start = Array.isArray(c.timestamp) ? c.timestamp[0] : null;
+    let end   = Array.isArray(c.timestamp) ? c.timestamp[1] : null;
+    if (start == null) start = cursor;
+    if (end == null || end <= start) end = start + Math.max(1.2, Math.min(6, text.length * 0.12));
+    if (!text) { cursor = Math.max(cursor, end); continue; }
+    segs.push({ start, end, text });
+    cursor = end;
+  }
+  return segs;
+}
+
+const buildSrt = (segs) => segs
+  .map((s, i) => `${i+1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${s.text}\n`)
+  .join('\n');
+
+function renderResult(costSec){
+  segsEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < state.segments.length; i++){
+    const s = state.segments[i];
+    const row = document.createElement('div');
+    row.className = 'seg';
+    const idx = document.createElement('div');
+    idx.className = 'seg-idx';
+    idx.textContent = i + 1;
+    const body = document.createElement('div');
+    const time = document.createElement('div');
+    time.className = 'seg-time';
+    time.textContent = `${srtTime(s.start)} → ${srtTime(s.end)}`;
+    const text = document.createElement('div');
+    text.className = 'seg-text';
+    text.textContent = s.text;
+    body.append(time, text);
+    row.append(idx, body);
+    frag.append(row);
+  }
+  segsEl.append(frag);
+
+  const chars = state.segments.reduce((n, s) => n + s.text.length, 0);
+  const det = state.detected ? ` · 语种 ${langText(state.detected)}` : '';
+  summaryEl.textContent = `${state.segments.length} 段 · ${chars} 字 · 用时 ${fmtDur(costSec)}${det}`;
+  resultCard.hidden = false;
+  resultCard.scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+/* ═══════════════ 下载 / 复制 ═══════════════ */
+function download(name, text){
+  const blob = new Blob([text], { type:'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+dlSrtBtn.addEventListener('click', () => {
+  if (!state.srt) return;
+  download(baseName(state.file.name) + '.srt', state.srt);
+});
+dlTxtBtn.addEventListener('click', () => {
+  if (!state.txt) return;
+  download(baseName(state.file.name) + '.txt', state.txt);
+});
+copyBtn.addEventListener('click', async () => {
+  const text = state.srt || '';
+  if (!text) return;
+  try{
+    await navigator.clipboard.writeText(text);
+    copyBtn.textContent = '已复制';
+  }catch(_){
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.append(ta); ta.select();
+    try{ document.execCommand('copy'); copyBtn.textContent = '已复制'; }catch(__){ copyBtn.textContent = '复制失败'; }
+    ta.remove();
+  }
+  setTimeout(() => { copyBtn.textContent = '复制'; }, 1600);
+});
+
+/* ═══════════════ 主流程 ═══════════════ */
+function describeError(e){
+  const msg = String(e?.message || e || '');
+  if (/fetch|network|Failed to fetch|Load failed|timed out/i.test(msg))
+    return `无法连接模型下载源：${msg}\n\n请在「高级设置 → 模型下载源」中选择 hf-mirror 镜像后重试。`;
+  if (/decode|AudioContext|Unable to decode|not supported/i.test(msg))
+    return `浏览器无法解码这个音频文件。\n建议先用「快捷指令 / ffmpeg / QuickTime」把它转成 mp4 或 mp3 后再试。\n\n（原始错误：${msg}）`;
+  if (/webgpu|shader|backend|device/i.test(msg))
+    return `GPU（WebGPU）执行失败：${msg}\n\n请在「高级设置 → 运算方式」里改成 WASM（兼容模式）后重试。`;
+  if (/AbortError|已取消/.test(msg)) return '已取消本次生成。';
+  return msg || '发生未知错误。';
+}
+
+async function start(){
+  if (state.busy || !state.file) return;
+
+  state.busy = true;
+  state.aborted = false;
+  state.bar = 0;
+  state.segments = []; state.srt = ''; state.txt = '';
+  errBox.hidden = true;
+  liveEl.textContent = ''; liveEl.hidden = true;
+  resultCard.hidden = true;
+  progressArea.hidden = false;
+  barEl.classList.add('running');
+  fillEl.style.width = '0%';
+  pctEl.textContent = '0%';
+  startBtn.disabled = true;
+  cancelBtn.disabled = false;
+  cancelBtn.hidden = false;
+  state.t0 = performance.now();
+  startTimer();
+
+  setPhase(0); setStatus('正在加载运行库…'); setBar(1);
+
+  try{
+    const lib = state.lib || (state.lib = await loadLib());
+
+    setStatus('正在解码音频…');
+    if (!state.audio) state.audio = await decodeAudio(state.file);
+    state.duration = state.audio.length / 16000;
+    setBar(MODEL_LO);
+    setPhase(1);
+
+    const device = await pickDevice(deviceSel.value);
+    state.device = device;
+    const cfg = MODELS[modelSel.value];
+    const cacheKey = `${cfg.id}|${device}`;
+    let asr = state.asr?.key === cacheKey ? state.asr.asr : null;
+
+    if (!asr){
+      setStatus(`准备加载 ${cfg.id.split('/').pop()}…`);
+      asr = await loadModel(lib, cfg, device, sourceSel.value);
+      state.asr = { key: cacheKey, asr };
+      refreshCacheBadge();                       // 下载完成后标记变为「已缓存」
+    }
+    if (state.aborted) throw new DOMException('已取消', 'AbortError');
+
+    setBar(MODEL_HI);
+    setPhase(2);
+    setStatus('开始识别…');
+
+    const out = await transcribe(lib, asr, state.audio, langSel.value);
+    state.segments = toSegments(out, state.duration);
+    if (!state.segments.length) throw new Error('没有识别到语音内容，请确认语言设置或换个模型试试。');
+
+    state.srt = buildSrt(state.segments);
+    state.txt = state.segments.map(s => s.text).join('\n');
+
+    setBar(100);
+    setPhase(3);
+    barEl.classList.remove('running');
+    const cost = (performance.now() - state.t0) / 1000;
+    setStatus(`完成 · 共 ${state.segments.length} 段 · 用时 ${fmtDur(cost)}`);
+    renderResult(cost);
+  }catch(e){
+    console.error(e);
+    barEl.classList.remove('running');
+    if (state.aborted){
+      setStatus('已取消');
+      showError('已取消本次生成。', 'warn');
+    }else{
+      setStatus('生成失败');
+      showError(describeError(e));
+    }
+  }finally{
+    stopTimer();
+    state.busy = false;
+    cancelBtn.disabled = true;
+    cancelBtn.hidden = true;
+    startBtn.disabled = !state.file;
+    if (state.bar < 100) barEl.classList.remove('running');
+  }
+}
+
+startBtn.addEventListener('click', start);
+cancelBtn.addEventListener('click', () => {
+  if (!state.busy) return;
+  state.aborted = true;
+  cancelBtn.disabled = true;
+  setStatus('正在取消…');
+});
+
+/* ═══════════════ 初始化 ═══════════════ */
+function refreshHints(){
+  const m = MODELS[modelSel.value];
+  const dev = guessDevice();
+  const mb = m.mb[dev];
+  const size = mb >= 1024 ? (mb/1024).toFixed(1) + ' GB' : mb + ' MB';
+  modelHint.textContent = cacheState === 'have'
+    ? '模型已在本地缓存，不会重复下载'
+    : `首次需下载约 ${size}，之后走本地缓存`;
+  const t = state.duration ? ` · 时长 ${fmtDur(state.duration)}` : '';
+  if (state.detected){
+    langHint.textContent = `自动识别为：${langText(state.detected)}（${state.detected}）${t}`;
+  }else{
+    langHint.textContent = langSel.value === 'auto'
+      ? `自动检测语种，速度稍慢${t}`
+      : `${langSel.options[langSel.selectedIndex].text.split(' ')[0]} 已锁定${t}`;
+  }
+}
+
+SETTINGS.forEach(k => el(k).addEventListener('change', () => {
+  saveSettings();
+  if (k === 'lang') state.detected = null;   // 手动改语言后不再显示上次的自动识别结果
+  state.device = null;            // 让缓存检测按新的选择重新判断精度
+  refreshHints();
+  refreshCacheBadge();
+}));
+liveToggle.addEventListener('change', saveSettings);
+cacheBadge.addEventListener('click', refreshCacheBadge);
+loadSettings();
+refreshHints();
+refreshCacheBadge();
+</script>
+</body>
+</html>
